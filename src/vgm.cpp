@@ -105,7 +105,7 @@ bool VGM::ready() {
   _vgmAtInitialDacTimestamp = kCoalesceInitialDacWrites;
   _vgmInitialDacWritePending = false;
   _vgmInitialDacWriteData = 0x80;
-  _pcmpos = 0;
+  _vgmPcmCursor.seek(0);
   for (int i = 0; i < 0x40; i++) {
     _vgmDataBlocks[i].clear();
   }
@@ -855,7 +855,7 @@ u32_t VGM::_vgmDataBankSize(u8_t bankID) {
   }
 
   u32_t size = 0;
-  for (const t_vgmDataBlock& block : _vgmDataBlocks[bankID]) {
+  for (const VgmDataBlock& block : _vgmDataBlocks[bankID]) {
     size += block.size;
   }
   return size;
@@ -866,15 +866,9 @@ bool VGM::_vgmResolveDataBankOffset(u8_t bankID, u32_t bankOffset, u32_t& filePo
     return false;
   }
 
-  for (const t_vgmDataBlock& block : _vgmDataBlocks[bankID]) {
-    if (bankOffset < block.size) {
-      filePos = block.pos + bankOffset;
-      return true;
-    }
-    bankOffset -= block.size;
-  }
-
-  return false;
+  VgmDataBankCursor cursor;
+  cursor.seek(bankOffset);
+  return cursor.next(_vgmDataBlocks[bankID], filePos);
 }
 
 bool VGM::_vgmResolveDataBankRange(u8_t bankID, u32_t bankOffset, u32_t byteLength, u32_t& startPos, u32_t& endPos) {
@@ -1229,6 +1223,11 @@ void VGM::vgmProcessMain() {
       u32_t blockSize = ndFile.get_ui32();
       u32_t blockPos = ndFile.pos;
 
+      if (blockPos > size || blockSize > size - blockPos) {
+        endProcedure();
+        return;
+      }
+
       if (dataType <= 0x3F) {
         _vgmDataBlocks[dataType].push_back({blockPos, blockSize});
       }
@@ -1241,15 +1240,21 @@ void VGM::vgmProcessMain() {
       _vgmSamples += (command & 15) + 1;
       break;
 
-    case 0x80 ... 0x8f:
-      if (_vgmAtInitialDacTimestamp) {
-        _vgmBufferInitialDacWrite(ndFile.data[_pcmpos++]);
-      } else {
-        FM.setYM2612DAC(ndFile.data[_pcmpos++], 0);
+    case 0x80 ... 0x8f: {
+      u32_t filePos;
+      if (ndFile.accessMode == ACCESS_PSRAM && _vgmPcmCursor.next(_vgmDataBlocks[0], filePos)) {
+        const u8_t sample = ndFile.data[filePos];
+        if (_vgmAtInitialDacTimestamp) {
+          _vgmBufferInitialDacWrite(sample);
+        } else {
+          FM.setYM2612DAC(sample, 0);
+        }
       }
 
+      // バンク範囲外でも命令のウェイトは維持する。
       _vgmSamples += (command & 15);
       break;
+    }
 
     case 0x90: {
       // Setup Stream Control
@@ -1332,7 +1337,7 @@ void VGM::vgmProcessMain() {
       if (streamID < VGM_STREAM_MAX) {
         t_vgmStreamState& stream = _vgmStreams[streamID];
         if (stream.dataBankId <= 0x3F && blockID < _vgmDataBlocks[stream.dataBankId].size()) {
-          t_vgmDataBlock& block = _vgmDataBlocks[stream.dataBankId][blockID];
+          VgmDataBlock& block = _vgmDataBlocks[stream.dataBankId][blockID];
           u32_t blockStart = block.pos + stream.stepBase;
           u32_t blockEnd = block.pos + block.size;
           if (blockStart < blockEnd) {
@@ -1361,7 +1366,8 @@ void VGM::vgmProcessMain() {
       break;
     }
     case 0xe0:
-      _pcmpos = 0x47 + ndFile.get_ui32();
+      // 0xE0 の引数は YM2612 PCM バンク (type 0x00) の先頭からの相対位置。
+      _vgmPcmCursor.seek(ndFile.get_ui32());
       break;
     default:
       ESP_LOGI("Unknown VGM Command: %0.2X\n", command);

@@ -7,6 +7,7 @@
 #include "common.h"
 #include "disp.h"
 #include "nd.h"
+#include "vgm_data_bank.h"
 #if ENABLE_SSG_TO_SN76489
 #include "ssg_to_sn.h"
 #endif
@@ -108,10 +109,6 @@ class VGM {
   u8_t _ssgToSnVgmCommand = 0;
 #endif
   static const int VGM_STREAM_MAX = 4;
-  struct t_vgmDataBlock {
-    u32_t pos;
-    u32_t size;
-  };
   struct t_vgmStreamState {
     bool configured = false;
     bool playing = false;
@@ -150,8 +147,8 @@ class VGM {
   bool _vgmAtInitialDacTimestamp = true;
   bool _vgmInitialDacWritePending = false;
   u8_t _vgmInitialDacWriteData = 0x80;
-  u32_t _pcmpos = 0;
-  std::vector<t_vgmDataBlock> _vgmDataBlocks[0x40];
+  VgmDataBankCursor _vgmPcmCursor;
+  std::vector<VgmDataBlock> _vgmDataBlocks[0x40];
   t_vgmStreamState _vgmStreams[VGM_STREAM_MAX];
   bool _vgmHasPlayingStream = false;
   u64_t _micros10();
